@@ -1,0 +1,141 @@
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel an in-progress nightly when the next one starts; PR/push groups are
+# separate because event_name is part of the group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'schedule' }}
+
+# Two tracks:
+# - pytest / pytest-floor: real Home Assistant fixtures via
+#   pytest-homeassistant-custom-component. Pins live in pyproject
+#   [dependency-groups] test (current) and test-floor (floor).
+# - api-smoke / api-floor: install Home Assistant without PHACC and run the
+#   HA-free tests. api-floor covers the exact declared floor 2026.3.0.
+# Nightly runs the fixture suite in the current pin plus api-smoke; the
+# frozen floor pins stay out of the schedule. Stress tests are local-only:
+# pytest -m stress
+jobs:
+  pytest:
+    name: pytest (current PHACC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --group test
+      - name: Log resolved versions
+        run: |
+          python -c "import importlib.metadata as m; print('PHACC:', m.version('pytest-homeassistant-custom-component')); print('Home Assistant:', m.version('homeassistant'))"
+          python -c "import platform; print('Python:', platform.python_version())"
+      - name: Run tests
+        run: python -m pytest -m "not stress"
+
+  pytest-floor:
+    name: pytest (floor PHACC)
+    # Frozen pin: no new information on the daily schedule.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --group test-floor
+      - name: Log resolved versions
+        run: |
+          python -c "import importlib.metadata as m; print('PHACC:', m.version('pytest-homeassistant-custom-component')); print('Home Assistant:', m.version('homeassistant'))"
+          python -c "import platform; print('Python:', platform.python_version())"
+      - name: Run tests
+        run: python -m pytest -m "not stress"
+
+  lint:
+    name: lint (ruff)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+      - name: Install linter
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --group lint
+      - name: Ruff
+        run: ruff check .
+
+  api-smoke:
+    name: api-smoke (${{ matrix.ha }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ha: stable
+            pip_args: "homeassistant"
+          - ha: pre
+            pip_args: "--pre homeassistant"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+      - name: Install Home Assistant without PHACC
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ${{ matrix.pip_args }} pytest pytest-asyncio
+      - name: Log resolved versions
+        run: |
+          echo "Track: ${{ matrix.ha }}"
+          python -c "import importlib.metadata as m; print('Home Assistant:', m.version('homeassistant'))"
+          python -c "import platform; print('Python:', platform.python_version())"
+      - name: Import integration without hass
+        run: python -W error::DeprecationWarning:custom_components.fsm -c "import custom_components.fsm"
+      - name: HA-free tests (no hass fixture)
+        run: python -m pytest --noconftest -m "not stress" tests/test_yaml_schema.py
+
+  api-floor:
+    name: api-floor (HA 2026.3.0)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+      - name: Install minimum Home Assistant without PHACC
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install homeassistant==2026.3.0 pytest pytest-asyncio
+      - name: Log resolved versions
+        run: |
+          python -c "import importlib.metadata as m; print('Home Assistant:', m.version('homeassistant'))"
+          python -c "import platform; print('Python:', platform.python_version())"
+      - name: Import integration without hass
+        run: python -W error::DeprecationWarning:custom_components.fsm -c "import custom_components.fsm"
+      - name: HA-free tests (no hass fixture)
+        run: python -m pytest --noconftest -m "not stress" tests/test_yaml_schema.py

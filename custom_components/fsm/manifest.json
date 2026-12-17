@@ -1,11 +1,12 @@
 {
   "domain": "fsm",
   "name": "Finite State Machine (FSM)",
+  "categories": ["helpers"],
   "codeowners": ["@Melle007"],
   "config_flow": true,
   "documentation": "https://github.com/Melle007/ha-fsm",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/Melle007/ha-fsm/issues",
   "requirements": [],
-  "version": "1.5.1"
+  "version": "1.6.0"
 }

@@ -11,8 +11,8 @@ from .const import (
     CONF_ACTIONS,
     CONF_DEBUG,
     CONF_EVALUATE_ON_START,
-    CONF_FSM,
     CONF_FROM,
+    CONF_FSM,
     CONF_GLOBAL,
     CONF_GUARD,
     CONF_ID,
@@ -31,7 +31,6 @@ from .const import (
     RESERVED_VARIABLE_NAMES,
 )
 from .models import FSMConfig, TransitionConfig, TriggerConfig
-
 
 _LOGGER = logging.getLogger(__name__)
 

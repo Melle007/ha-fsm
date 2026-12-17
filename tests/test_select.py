@@ -2,46 +2,59 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+import logging
 
-import pytest
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.fsm.const import (
     CONF_ENTRY_DATA_FSM_CONFIG,
+    CONF_FSM,
     CONF_ID,
-    DATA_ENTITIES,
+    CONF_NAME,
     DOMAIN,
 )
 from custom_components.fsm.select import async_setup_entry
 
+FSM_DATA = {
+    CONF_ID: "test_fsm",
+    CONF_NAME: "Test FSM",
+    "states": ["idle", "active"],
+    "initial_state": "idle",
+    "triggers": [{"id": "go", "platform": "event", "event_type": "fsm_go"}],
+    "transitions": [{"from": "idle", "to": "active", "trigger_id": "go"}],
+}
 
-class _FakeEntry:
-    def __init__(self, fsm_id: str):
-        self.data = {
-            CONF_ENTRY_DATA_FSM_CONFIG: {CONF_ID: fsm_id, "name": "Test FSM"}
-        }
+
+async def test_setup_entry_adds_registered_entity(hass) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ENTRY_DATA_FSM_CONFIG: FSM_DATA},
+        unique_id=FSM_DATA[CONF_ID],
+    )
+    entry.add_to_hass(hass)
+
+    assert await async_setup_component(hass, DOMAIN, {CONF_FSM: [FSM_DATA]})
+    await hass.async_block_till_done()
+
+    state = hass.states.get("select.test_fsm")
+    assert state is not None
+    assert state.state == "idle"
+    assert state.attributes["options"] == ["idle", "active"]
 
 
-@pytest.mark.asyncio
-async def test_setup_entry_adds_registered_entity() -> None:
-    entity = object()
-    hass = SimpleNamespace(
-        data={DOMAIN: {DATA_ENTITIES: {"test_fsm": entity}}}
+async def test_setup_entry_without_registered_entity_does_not_add(
+    hass, caplog
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ENTRY_DATA_FSM_CONFIG: {CONF_ID: "missing", CONF_NAME: "Missing"}},
+        unique_id="missing",
     )
     added: list = []
-    async_add_entities = lambda entities: added.extend(entities)
 
-    await async_setup_entry(hass, _FakeEntry("test_fsm"), async_add_entities)
-
-    assert added == [entity]
-
-
-@pytest.mark.asyncio
-async def test_setup_entry_without_registered_entity_does_not_add() -> None:
-    hass = SimpleNamespace(data={DOMAIN: {DATA_ENTITIES: {}}})
-    added: list = []
-    async_add_entities = lambda entities: added.extend(entities)
-
-    await async_setup_entry(hass, _FakeEntry("missing"), async_add_entities)
+    with caplog.at_level(logging.WARNING, logger="custom_components.fsm.select"):
+        await async_setup_entry(hass, entry, added.extend)
 
     assert added == []
+    assert "No FSM entity found for id 'missing'" in caplog.text

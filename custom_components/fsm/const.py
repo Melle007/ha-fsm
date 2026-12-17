@@ -24,7 +24,6 @@ CONF_VARIABLES = "variables"
 DATA_CONFIGS = "configs"
 DATA_RUNTIMES = "runtimes"
 DATA_ENTITIES = "entities"
-DATA_PENDING_ENTITIES = "pending_entities"
 
 CONF_ENTRY_DATA_FSM_CONFIG = "fsm_config"
 

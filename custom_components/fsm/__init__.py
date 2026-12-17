@@ -15,8 +15,8 @@ from .const import (
     PLATFORM_SELECT,
 )
 from .manager import (
-    async_unregister_fsm,
     async_unload_all,
+    async_unregister_fsm,
     prepare_hass_data,
     register_fsm,
 )

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
+import voluptuous as vol
+from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.fsm.const import (
@@ -15,29 +17,12 @@ from custom_components.fsm.const import (
     SERVICE_TRIGGER,
 )
 from custom_components.fsm.exceptions import FSMRuntimeError
-from custom_components.fsm.services import async_register_services
+from custom_components.fsm.services import _resolve_runtime, async_register_services
 
 
-class _FakeServices:
-    def __init__(self) -> None:
-        self.registered: dict[tuple[str, str], tuple] = {}
-        self.calls: list[tuple[str, str]] = []
-
-    def has_service(self, domain: str, service: str) -> bool:
-        return (domain, service) in self.registered
-
-    def async_register(self, domain, service, handler, schema=None) -> None:
-        self.registered[(domain, service)] = (handler, schema)
-        self.calls.append((domain, service))
-
-
-class _FakeHass:
-    def __init__(self, runtimes: dict) -> None:
-        self.data = {DOMAIN: {DATA_RUNTIMES: runtimes}}
-        self.services = _FakeServices()
-
-
-def _make_runtime(fsm_id: str = "fsm_a", entity_id: str = "select.fsm_a"):
+def _make_runtime(
+    fsm_id: str = "fsm_a", entity_id: str = "select.fsm_a"
+) -> SimpleNamespace:
     return SimpleNamespace(
         entity=SimpleNamespace(entity_id=entity_id),
         async_handle_trigger=AsyncMock(),
@@ -45,137 +30,167 @@ def _make_runtime(fsm_id: str = "fsm_a", entity_id: str = "select.fsm_a"):
     )
 
 
-def _call(data: dict) -> SimpleNamespace:
-    return SimpleNamespace(data=data, context=None)
-
-
-def _trigger_handler(hass: _FakeHass):
-    return hass.services.registered[(DOMAIN, SERVICE_TRIGGER)][0]
-
-
-def _set_state_handler(hass: _FakeHass):
-    return hass.services.registered[(DOMAIN, SERVICE_SET_STATE)][0]
-
-
-@pytest.mark.asyncio
-async def test_register_services_registers_both_with_schemas() -> None:
-    hass = _FakeHass({})
-
+async def _register(hass, runtimes: dict) -> None:
+    hass.data[DOMAIN] = {DATA_RUNTIMES: runtimes}
     await async_register_services(hass)
 
-    assert (DOMAIN, SERVICE_TRIGGER) in hass.services.registered
-    assert (DOMAIN, SERVICE_SET_STATE) in hass.services.registered
+
+async def test_register_services_registers_both_with_schemas(hass) -> None:
+    await _register(hass, {})
+
+    services = hass.services.async_services()[DOMAIN]
+    assert SERVICE_TRIGGER in services
+    assert SERVICE_SET_STATE in services
     # Each registration carries a voluptuous schema.
-    assert hass.services.registered[(DOMAIN, SERVICE_TRIGGER)][1] is not None
-    assert hass.services.registered[(DOMAIN, SERVICE_SET_STATE)][1] is not None
+    assert services[SERVICE_TRIGGER].schema is not None
+    assert services[SERVICE_SET_STATE].schema is not None
 
 
-@pytest.mark.asyncio
-async def test_register_services_is_idempotent() -> None:
-    hass = _FakeHass({})
+async def test_register_services_is_idempotent(hass) -> None:
+    await _register(hass, {})
+    first = hass.services.async_services()[DOMAIN][SERVICE_TRIGGER].job
 
     await async_register_services(hass)
-    await async_register_services(hass)
 
-    # Registered once per service; the second call must be a no-op.
-    assert len(hass.services.calls) == 2
+    # The second call must be a no-op: the registered handler stays the same.
+    assert hass.services.async_services()[DOMAIN][SERVICE_TRIGGER].job is first
 
 
-@pytest.mark.asyncio
-async def test_trigger_resolves_by_fsm_id() -> None:
+async def test_trigger_resolves_by_fsm_id(hass) -> None:
     runtime = _make_runtime()
-    hass = _FakeHass({"fsm_a": runtime})
-    await async_register_services(hass)
+    await _register(hass, {"fsm_a": runtime})
 
-    await _trigger_handler(hass)(_call({"fsm_id": "fsm_a", "trigger_id": "go"}))
-
-    runtime.async_handle_trigger.assert_awaited_once_with("go", {"service": True}, None)
-
-
-@pytest.mark.asyncio
-async def test_trigger_resolves_by_entity_id() -> None:
-    runtime = _make_runtime()
-    hass = _FakeHass({"fsm_a": runtime})
-    await async_register_services(hass)
-
-    await _trigger_handler(hass)(_call({"entity_id": "select.fsm_a", "trigger_id": "go"}))
-
-    runtime.async_handle_trigger.assert_awaited_once_with("go", {"service": True}, None)
-
-
-@pytest.mark.asyncio
-async def test_trigger_accepts_matching_fsm_id_and_entity_id() -> None:
-    runtime = _make_runtime()
-    hass = _FakeHass({"fsm_a": runtime})
-    await async_register_services(hass)
-
-    await _trigger_handler(hass)(
-        _call({"fsm_id": "fsm_a", "entity_id": "select.fsm_a", "trigger_id": "go"})
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_TRIGGER,
+        {"fsm_id": "fsm_a", "trigger_id": "go"},
+        blocking=True,
     )
 
-    runtime.async_handle_trigger.assert_awaited_once_with("go", {"service": True}, None)
+    runtime.async_handle_trigger.assert_awaited_once_with(
+        "go", {"service": True}, ANY
+    )
 
 
-@pytest.mark.asyncio
-async def test_trigger_rejects_conflicting_target() -> None:
+async def test_trigger_resolves_by_entity_id(hass) -> None:
     runtime = _make_runtime()
-    hass = _FakeHass({"fsm_a": runtime})
-    await async_register_services(hass)
+    await _register(hass, {"fsm_a": runtime})
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_TRIGGER,
+        {"entity_id": "select.fsm_a", "trigger_id": "go"},
+        blocking=True,
+    )
+
+    runtime.async_handle_trigger.assert_awaited_once_with(
+        "go", {"service": True}, ANY
+    )
+
+
+async def test_trigger_accepts_matching_fsm_id_and_entity_id(hass) -> None:
+    runtime = _make_runtime()
+    await _register(hass, {"fsm_a": runtime})
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_TRIGGER,
+        {"fsm_id": "fsm_a", "entity_id": "select.fsm_a", "trigger_id": "go"},
+        blocking=True,
+    )
+
+    runtime.async_handle_trigger.assert_awaited_once_with(
+        "go", {"service": True}, ANY
+    )
+
+
+async def test_trigger_rejects_conflicting_target(hass) -> None:
+    runtime = _make_runtime()
+    await _register(hass, {"fsm_a": runtime})
 
     with pytest.raises(ServiceValidationError, match="does not match"):
-        await _trigger_handler(hass)(
-            _call({"fsm_id": "fsm_a", "entity_id": "select.other", "trigger_id": "go"})
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_TRIGGER,
+            {
+                "fsm_id": "fsm_a",
+                "entity_id": "select.other",
+                "trigger_id": "go",
+            },
+            blocking=True,
         )
 
 
-@pytest.mark.asyncio
-async def test_trigger_rejects_unknown_fsm_id() -> None:
-    hass = _FakeHass({})
-    await async_register_services(hass)
+async def test_trigger_rejects_unknown_fsm_id(hass) -> None:
+    await _register(hass, {})
 
     with pytest.raises(ServiceValidationError, match="Unknown FSM id"):
-        await _trigger_handler(hass)(_call({"fsm_id": "nope", "trigger_id": "go"}))
-
-
-@pytest.mark.asyncio
-async def test_trigger_rejects_unknown_entity_id() -> None:
-    hass = _FakeHass({})
-    await async_register_services(hass)
-
-    with pytest.raises(ServiceValidationError, match="Unknown FSM entity_id"):
-        await _trigger_handler(hass)(
-            _call({"entity_id": "select.nope", "trigger_id": "go"})
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_TRIGGER,
+            {"fsm_id": "nope", "trigger_id": "go"},
+            blocking=True,
         )
 
 
-@pytest.mark.asyncio
-async def test_trigger_requires_a_target() -> None:
-    hass = _FakeHass({})
-    await async_register_services(hass)
+async def test_trigger_rejects_unknown_entity_id(hass) -> None:
+    await _register(hass, {})
+
+    with pytest.raises(ServiceValidationError, match="Unknown FSM entity_id"):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_TRIGGER,
+            {"entity_id": "select.nope", "trigger_id": "go"},
+            blocking=True,
+        )
+
+
+async def test_trigger_requires_a_target(hass) -> None:
+    await _register(hass, {})
+
+    # The service schema rejects calls without fsm_id or entity_id.
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_TRIGGER,
+            {"trigger_id": "go"},
+            blocking=True,
+        )
+
+
+async def test_resolve_runtime_without_target_raises(hass) -> None:
+    """The resolver itself rejects a call without a target."""
+    hass.data[DOMAIN] = {DATA_RUNTIMES: {}}
 
     with pytest.raises(ServiceValidationError, match="Either fsm_id or entity_id"):
-        await _trigger_handler(hass)(_call({"trigger_id": "go"}))
+        _resolve_runtime(hass, ServiceCall(hass, DOMAIN, SERVICE_TRIGGER, {}))
 
 
-@pytest.mark.asyncio
-async def test_set_state_forces_state() -> None:
+async def test_set_state_forces_state(hass) -> None:
     runtime = _make_runtime()
-    hass = _FakeHass({"fsm_a": runtime})
-    await async_register_services(hass)
+    await _register(hass, {"fsm_a": runtime})
 
-    await _set_state_handler(hass)(_call({"fsm_id": "fsm_a", "state": "active"}))
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SET_STATE,
+        {"fsm_id": "fsm_a", "state": "active"},
+        blocking=True,
+    )
 
     runtime.async_force_state.assert_awaited_once_with("active")
 
 
-@pytest.mark.asyncio
-async def test_set_state_wraps_runtime_error() -> None:
+async def test_set_state_wraps_runtime_error(hass) -> None:
     runtime = _make_runtime()
     runtime.async_force_state = AsyncMock(
         side_effect=FSMRuntimeError("Invalid state 'bad' for FSM 'fsm_a'")
     )
-    hass = _FakeHass({"fsm_a": runtime})
-    await async_register_services(hass)
+    await _register(hass, {"fsm_a": runtime})
 
     with pytest.raises(ServiceValidationError):
-        await _set_state_handler(hass)(_call({"fsm_id": "fsm_a", "state": "bad"}))
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_STATE,
+            {"fsm_id": "fsm_a", "state": "bad"},
+            blocking=True,
+        )
