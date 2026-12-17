@@ -1,29 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import async_capture_events
 
 from custom_components.fsm.const import EVENT_ACTION_FAILED, EVENT_TRIGGER_EVALUATION
-from custom_components.fsm.models import FSMConfig, TransitionConfig, TriggerConfig
 from custom_components.fsm.exceptions import FSMRuntimeError
+from custom_components.fsm.models import FSMConfig, TransitionConfig, TriggerConfig
 from custom_components.fsm.runtime import FSMRuntime
 from custom_components.fsm.trigger_manager import TriggerManager
-
-
-class _FakeBus:
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict]] = []
-
-    def async_fire(self, event_type: str, event_data: dict, context=None) -> None:
-        self.events.append((event_type, event_data))
-
-
-class _FakeHass(SimpleNamespace):
-    def __init__(self) -> None:
-        super().__init__(bus=_FakeBus())
 
 
 @pytest.fixture
@@ -44,9 +32,10 @@ def runtime_config() -> FSMConfig:
     )
 
 
-@pytest.mark.asyncio
-async def test_exact_transition_has_precedence_over_wildcard(runtime_config: FSMConfig) -> None:
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
+async def test_exact_transition_has_precedence_over_wildcard(
+    hass, runtime_config: FSMConfig
+) -> None:
+    runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
 
@@ -57,18 +46,20 @@ async def test_exact_transition_has_precedence_over_wildcard(runtime_config: FSM
     assert runtime.last_transition == "idle -> active"
 
 
-@pytest.mark.asyncio
-async def test_async_force_state_uses_constant_marker(runtime_config: FSMConfig) -> None:
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
+async def test_async_force_state_uses_constant_marker(
+    hass, runtime_config: FSMConfig
+) -> None:
+    runtime = FSMRuntime(hass, runtime_config)
 
     await runtime.async_force_state("active")
 
     assert runtime.last_trigger_id == "__set_state__"
 
 
-@pytest.mark.asyncio
-async def test_trigger_evaluation_event_is_emitted(runtime_config: FSMConfig) -> None:
-    hass = _FakeHass()
+async def test_trigger_evaluation_event_is_emitted(
+    hass, runtime_config: FSMConfig
+) -> None:
+    events = async_capture_events(hass, EVENT_TRIGGER_EVALUATION)
     runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
@@ -76,26 +67,20 @@ async def test_trigger_evaluation_event_is_emitted(runtime_config: FSMConfig) ->
     with patch("custom_components.fsm.runtime.run_actions", new=AsyncMock()):
         await runtime.async_handle_trigger("go", {})
 
-    eval_events = [
-        event_data
-        for event_type, event_data in hass.bus.events
-        if event_type == EVENT_TRIGGER_EVALUATION
-    ]
-    assert len(eval_events) == 1
-    assert eval_events[0]["fsm_id"] == "test_fsm"
-    assert eval_events[0]["matched"] is True
-    assert isinstance(eval_events[0]["duration_ms"], float)
+    assert len(events) == 1
+    assert events[0].data["fsm_id"] == "test_fsm"
+    assert events[0].data["matched"] is True
+    assert isinstance(events[0].data["duration_ms"], float)
 
 
-@pytest.mark.asyncio
 async def test_trigger_setup_error_contains_structured_context(
-    runtime_config: FSMConfig,
+    hass, runtime_config: FSMConfig
 ) -> None:
     runtime_config.triggers = [
         TriggerConfig(id="broken", platform="state", config={"entity_id": "sensor.x"})
     ]
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
-    manager = TriggerManager(runtime.hass, runtime)
+    runtime = FSMRuntime(hass, runtime_config)
+    manager = TriggerManager(hass, runtime)
 
     async def _raise(*args, **kwargs):
         raise RuntimeError("boom")
@@ -115,15 +100,14 @@ async def test_trigger_setup_error_contains_structured_context(
     assert "fsm_id=test_fsm" in runtime.trigger_attach_errors[0]
 
 
-@pytest.mark.asyncio
 async def test_trigger_config_is_validated_before_attach(
-    runtime_config: FSMConfig,
+    hass, runtime_config: FSMConfig
 ) -> None:
     runtime_config.triggers = [
         TriggerConfig(id="sunset", platform="sun", config={"event": "sunset"})
     ]
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
-    manager = TriggerManager(runtime.hass, runtime)
+    runtime = FSMRuntime(hass, runtime_config)
+    manager = TriggerManager(hass, runtime)
     validated = {"platform": "sun", "id": "sunset", "options": {"event": "sunset"}}
 
     with patch(
@@ -139,9 +123,10 @@ async def test_trigger_config_is_validated_before_attach(
     assert initialize.await_args.args[1] == [validated]
 
 
-@pytest.mark.asyncio
-async def test_unmatched_trigger_emits_non_match_event(runtime_config: FSMConfig) -> None:
-    hass = _FakeHass()
+async def test_unmatched_trigger_emits_non_match_event(
+    hass, runtime_config: FSMConfig
+) -> None:
+    events = async_capture_events(hass, EVENT_TRIGGER_EVALUATION)
     runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
@@ -150,15 +135,12 @@ async def test_unmatched_trigger_emits_non_match_event(runtime_config: FSMConfig
         await runtime.async_handle_trigger("unknown", {"source": "test"})
 
     assert runtime.state == "idle"
-    eval_events = [
-        event_data
-        for event_type, event_data in hass.bus.events
-        if event_type == EVENT_TRIGGER_EVALUATION
-    ]
-    assert len(eval_events) == 0
+    assert len(events) == 0
 
 
-def test_runtime_logs_warning_for_mixed_guarded_and_unguarded_transitions() -> None:
+async def test_runtime_logs_warning_for_mixed_guarded_and_unguarded_transitions(
+    hass, caplog
+) -> None:
     config = FSMConfig(
         id="ambiguous_fsm",
         name="Ambiguous FSM",
@@ -185,14 +167,15 @@ def test_runtime_logs_warning_for_mixed_guarded_and_unguarded_transitions() -> N
         evaluate_on_start=False,
     )
 
-    with patch("custom_components.fsm.runtime._LOGGER.warning") as warn_mock:
-        FSMRuntime(_FakeHass(), config)
+    with caplog.at_level(logging.WARNING, logger="custom_components.fsm.runtime"):
+        FSMRuntime(hass, config)
 
-    assert warn_mock.call_count == 1
-    assert "mixed guarded/unguarded transitions" in warn_mock.call_args[0][0]
+    assert "mixed guarded/unguarded transitions" in caplog.text
 
 
-def test_runtime_logs_warning_for_multiple_unguarded_transitions() -> None:
+async def test_runtime_logs_warning_for_multiple_unguarded_transitions(
+    hass, caplog
+) -> None:
     config = FSMConfig(
         id="double_unguarded_fsm",
         name="Double Unguarded FSM",
@@ -218,25 +201,26 @@ def test_runtime_logs_warning_for_multiple_unguarded_transitions() -> None:
         evaluate_on_start=False,
     )
 
-    with patch("custom_components.fsm.runtime._LOGGER.warning") as warn_mock:
-        FSMRuntime(_FakeHass(), config)
+    with caplog.at_level(logging.WARNING, logger="custom_components.fsm.runtime"):
+        FSMRuntime(hass, config)
 
-    assert warn_mock.call_count == 1
-    assert "multiple unguarded transitions" in warn_mock.call_args[0][0]
+    assert "multiple unguarded transitions" in caplog.text
 
 
-@pytest.mark.asyncio
-async def test_async_force_state_rejects_unknown_state(runtime_config: FSMConfig) -> None:
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
+async def test_async_force_state_rejects_unknown_state(
+    hass, runtime_config: FSMConfig
+) -> None:
+    runtime = FSMRuntime(hass, runtime_config)
 
     with pytest.raises(FSMRuntimeError):
         await runtime.async_force_state("missing_state")
 
 
-@pytest.mark.asyncio
-async def test_trigger_setup_success_marks_runtime_ready(runtime_config: FSMConfig) -> None:
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
-    manager = TriggerManager(runtime.hass, runtime)
+async def test_trigger_setup_success_marks_runtime_ready(
+    hass, runtime_config: FSMConfig
+) -> None:
+    runtime = FSMRuntime(hass, runtime_config)
+    manager = TriggerManager(hass, runtime)
 
     with patch.object(
         TriggerManager,
@@ -249,9 +233,8 @@ async def test_trigger_setup_success_marks_runtime_ready(runtime_config: FSMConf
     assert runtime.trigger_attach_failure_count == 0
 
 
-@pytest.mark.asyncio
-async def test_action_failure_keeps_old_state(runtime_config: FSMConfig) -> None:
-    hass = _FakeHass()
+async def test_action_failure_keeps_old_state(hass, runtime_config: FSMConfig) -> None:
+    events = async_capture_events(hass, EVENT_ACTION_FAILED)
     runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
@@ -265,16 +248,15 @@ async def test_action_failure_keeps_old_state(runtime_config: FSMConfig) -> None
     assert runtime.state == "idle"
     assert runtime.transition_count == 0
     assert runtime.last_action_error == "boom"
-    assert any(event_type == EVENT_ACTION_FAILED for event_type, _ in hass.bus.events)
+    assert len(events) == 1
 
 
-@pytest.mark.asyncio
 async def test_concurrent_triggers_do_not_duplicate_stale_actions(
-    runtime_config: FSMConfig,
+    hass, runtime_config: FSMConfig
 ) -> None:
     """A second trigger must observe state only after the first action completes."""
     runtime_config.transitions = [runtime_config.transitions[0]]
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
+    runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
     first_action_started = asyncio.Event()
@@ -302,11 +284,10 @@ async def test_concurrent_triggers_do_not_duplicate_stale_actions(
     assert runtime.transition_count == 1
 
 
-@pytest.mark.asyncio
 async def test_recursive_trigger_action_fails_instead_of_deadlocking(
-    runtime_config: FSMConfig,
+    hass, runtime_config: FSMConfig
 ) -> None:
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
+    runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
 
@@ -324,12 +305,11 @@ async def test_recursive_trigger_action_fails_instead_of_deadlocking(
     assert "cannot trigger itself" in runtime.last_action_error
 
 
-@pytest.mark.asyncio
 async def test_event_trigger_spawned_by_action_is_queued(
-    runtime_config: FSMConfig,
+    hass, runtime_config: FSMConfig
 ) -> None:
     runtime_config.transitions = [runtime_config.transitions[0]]
-    runtime = FSMRuntime(_FakeHass(), runtime_config)
+    runtime = FSMRuntime(hass, runtime_config)
     runtime.trigger_setup_complete = True
     runtime.initialized = True
     queued_tasks: list[asyncio.Task] = []

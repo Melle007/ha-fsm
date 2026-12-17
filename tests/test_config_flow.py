@@ -2,98 +2,90 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pytest
+from homeassistant import data_entry_flow
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.fsm.config_flow import FSMConfigFlow
 from custom_components.fsm.const import (
     CONF_ENTRY_DATA_FSM_CONFIG,
+    CONF_FSM,
     CONF_ID,
     CONF_NAME,
+    DOMAIN,
 )
 
-
-class _FakeFlow(FSMConfigFlow):
-    """FSMConfigFlow that skips ConfigFlow.__init__ to avoid HA dependency."""
-
-    def __init__(self) -> None:
-        # Do NOT call super().__init__()
-        self._unique_id = None
-
-    async def async_set_unique_id(self, unique_id=None):
-        self._unique_id = unique_id
-
-    def async_abort(self, *, reason, description_placeholders=None):
-        return {
-            "type": "abort",
-            "reason": reason,
-            "description_placeholders": description_placeholders,
-        }
-
-    def _abort_if_unique_id_configured(self, **kwargs):
-        """No-op by default; override in tests that want it to abort."""
-        pass
-
-    def async_create_entry(self, *, title, data):
-        return {
-            "type": "aborted",
-            "title": title,
-            "data": data,
-        }
+FSM_DATA = {
+    CONF_ID: "test_light",
+    CONF_NAME: "Test Light",
+    "states": ["off", "on"],
+    "initial_state": "off",
+    "triggers": [
+        {"id": "toggle", "platform": "event", "event_type": "fsm_toggle"}
+    ],
+    "transitions": [{"from": "off", "to": "on", "trigger_id": "toggle"}],
+}
 
 
-@pytest.mark.asyncio
-async def test_user_step_aborts_yaml_only() -> None:
+def _import_data(fsm_id: str, name: str) -> dict:
+    return {**FSM_DATA, CONF_ID: fsm_id, CONF_NAME: name}
+
+
+@pytest.fixture(autouse=True)
+async def integration_setup(hass) -> None:
+    """Set the integration up first, as HA does before YAML imports run."""
+    assert await async_setup_component(hass, DOMAIN, {CONF_FSM: []})
+
+
+async def test_user_step_aborts_yaml_only(hass) -> None:
     """User-initiated flow should abort with YAML-only message."""
-    flow = _FakeFlow()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
 
-    result = await flow.async_step_user()
-
-    assert result["type"] == "abort"
+    assert result["type"] is data_entry_flow.FlowResultType.ABORT
     assert result["reason"] == "yaml_only"
 
 
-@pytest.mark.asyncio
-async def test_import_creates_entry() -> None:
+async def test_import_creates_entry(hass) -> None:
     """Import step should create a config entry with proper data."""
-    flow = _FakeFlow()
-    import_data = {CONF_ID: "test_light", CONF_NAME: "Test Light"}
+    import_data = _import_data("test_light", "Test Light")
 
-    result = await flow.async_step_import(import_data)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "import"}, data=import_data
+    )
 
-    assert flow._unique_id == "test_light"
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Light"
     assert result["data"][CONF_ENTRY_DATA_FSM_CONFIG] == import_data
+    assert hass.config_entries.async_entries(DOMAIN) == [result["result"]]
 
 
-@pytest.mark.asyncio
-async def test_import_sets_unique_id() -> None:
+async def test_import_sets_unique_id(hass) -> None:
     """Import step should set unique_id from the import data."""
-    flow = _FakeFlow()
-    import_data = {CONF_ID: "my_fsm_123", CONF_NAME: "My FSM"}
+    import_data = _import_data("my_fsm_123", "My FSM")
 
-    await flow.async_step_import(import_data)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "import"}, data=import_data
+    )
 
-    assert flow._unique_id == "my_fsm_123"
+    assert result["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "my_fsm_123"
 
 
-@pytest.mark.asyncio
-async def test_import_aborts_on_duplicate_unique_id() -> None:
+async def test_import_aborts_on_duplicate_unique_id(hass) -> None:
     """Import step should abort when unique_id is already configured."""
-    flow = _FakeFlow()
-    import_data = {CONF_ID: "duplicate_fsm", CONF_NAME: "Duplicate"}
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ENTRY_DATA_FSM_CONFIG: _import_data("duplicate_fsm", "Duplicate")},
+        unique_id="duplicate_fsm",
+    ).add_to_hass(hass)
 
-    def mock_abort_if_unique(**kwargs):
-        return {"type": "abort", "reason": "already_configured"}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "import"},
+        data=_import_data("duplicate_fsm", "Duplicate"),
+    )
 
-    with patch.object(
-        flow,
-        "_abort_if_unique_id_configured",
-        side_effect=mock_abort_if_unique,
-    ):
-        result = await flow.async_step_import(import_data)
-
-    assert result["type"] == "abort"
+    assert result["type"] is data_entry_flow.FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert flow._unique_id == "duplicate_fsm"

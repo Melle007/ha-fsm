@@ -4,12 +4,35 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = []
 
+# Test tracks (venvs outside the repo; PHACC pins Home Assistant, so never mix):
+#   fixture: python -m venv /tmp/ha-fsm && /tmp/ha-fsm/bin/pip install --group test
+#            /tmp/ha-fsm/bin/pytest -m "not stress"
+#   smoke:   python -m venv /tmp/ha-fsm-smoke && /tmp/ha-fsm-smoke/bin/pip install homeassistant pytest pytest-asyncio
+#            /tmp/ha-fsm-smoke/bin/pytest --noconftest -m "not stress" tests/test_yaml_schema.py
+
+[dependency-groups]
+# Each track's PHACC release is pinned here only.
+test = [
+    "pytest-homeassistant-custom-component>=0.13.375",
+]
+# First PHACC release after the declared HA minimum (it pins HA 2026.3.1;
+# no PHACC release pins 2026.3.0).
+test-floor = [
+    "pytest-homeassistant-custom-component==0.13.317",
+]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# pytest-asyncio warns (and deprecation warnings are errors here) when the
+# fixture loop scope is implicit; function scope matches the hass fixture.
+asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 markers = [
     "stress: heavy runtime stress tests intended for local profiling",
 ]
 filterwarnings = [
-    "ignore::DeprecationWarning",
+    "error::DeprecationWarning",
+    # Upstream HA subclasses aiohttp's web.Application at import time; this is
+    # not ours to fix and appears in the HA-only (no PHACC) track.
+    "ignore:Inheritance class HomeAssistantApplication from web.Application is discouraged:DeprecationWarning",
 ]
