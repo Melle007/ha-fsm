@@ -6,7 +6,7 @@ Use it when a Home Assistant automation is easier to model as explicit states an
 
 Each configured FSM is exposed as a Home Assistant `select` entity. Triggers determine **when** transitions are evaluated, while transitions determine **if** and **how** the FSM changes state.
 
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202025.1.0-blue?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.3.0-blue?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![Version](https://img.shields.io/github/v/tag/Melle007/ha-fsm?label=version)](https://github.com/Melle007/ha-fsm/tags)
 [![License](https://img.shields.io/github/license/Melle007/ha-fsm)](LICENSE)
 
@@ -48,7 +48,7 @@ Each configured FSM is exposed as a Home Assistant `select` entity. Triggers det
 
 ## Installation
 
-**Requirements:** Home Assistant 2025.1.0 or newer.
+**Requirements:** Home Assistant 2026.3.0 or newer.
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Melle007&repository=ha-fsm)
 
