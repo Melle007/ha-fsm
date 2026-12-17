@@ -7,7 +7,6 @@ from homeassistant.core import HomeAssistant
 from .const import (
     DATA_CONFIGS,
     DATA_ENTITIES,
-    DATA_PENDING_ENTITIES,
     DATA_RUNTIMES,
     DOMAIN,
 )
@@ -25,7 +24,6 @@ def prepare_hass_data(hass: HomeAssistant) -> None:
     hass.data[DOMAIN].setdefault(DATA_CONFIGS, {})
     hass.data[DOMAIN].setdefault(DATA_RUNTIMES, {})
     hass.data[DOMAIN].setdefault(DATA_ENTITIES, {})
-    hass.data[DOMAIN].setdefault(DATA_PENDING_ENTITIES, [])
 
 
 def register_fsm(
@@ -54,9 +52,6 @@ def register_fsm(
     hass.data[DOMAIN][DATA_RUNTIMES][fsm_config.id] = runtime
     hass.data[DOMAIN][DATA_ENTITIES][fsm_config.id] = entity
 
-    if from_yaml:
-        hass.data[DOMAIN][DATA_PENDING_ENTITIES].append(entity)
-
     _LOGGER.debug(
         "Registered FSM '%s' with initial state '%s' (source=%s)",
         fsm_config.id,
@@ -73,11 +68,7 @@ async def async_unregister_fsm(hass: HomeAssistant, fsm_id: str) -> None:
     if runtime is not None and runtime.trigger_manager is not None:
         await runtime.trigger_manager.async_unload()
 
-    entity = hass.data[DOMAIN][DATA_ENTITIES].pop(fsm_id, None)
-    if entity is not None:
-        pending_entities = hass.data[DOMAIN][DATA_PENDING_ENTITIES]
-        if entity in pending_entities:
-            pending_entities.remove(entity)
+    hass.data[DOMAIN][DATA_ENTITIES].pop(fsm_id, None)
 
     hass.data[DOMAIN][DATA_CONFIGS].pop(fsm_id, None)
 
@@ -88,5 +79,4 @@ async def async_unload_all(hass: HomeAssistant) -> bool:
     for fsm_id in list(hass.data[DOMAIN][DATA_RUNTIMES].keys()):
         await async_unregister_fsm(hass, fsm_id)
 
-    hass.data[DOMAIN][DATA_PENDING_ENTITIES].clear()
     return True
