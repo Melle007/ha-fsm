@@ -16,8 +16,8 @@ from .action_validation import normalize_actions
 from .actions import compile_actions, run_actions
 from .const import (
     EVENT_ACTION_FAILED,
-    EVENT_TRIGGER_EVALUATION,
     EVENT_TRANSITION,
+    EVENT_TRIGGER_EVALUATION,
     EVENT_TRIGGER_RECEIVED,
     FORCED_STATE_TRIGGER_ID,
     INTERNAL_STARTUP_TRIGGER_ID,

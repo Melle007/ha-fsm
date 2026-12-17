@@ -20,6 +20,15 @@ test = [
 test-floor = [
     "pytest-homeassistant-custom-component==0.13.317",
 ]
+lint = [
+    "ruff==0.17.7",
+]
+
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
