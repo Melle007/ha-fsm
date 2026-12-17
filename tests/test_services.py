@@ -7,6 +7,7 @@ from unittest.mock import ANY, AsyncMock
 
 import pytest
 import voluptuous as vol
+from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.fsm.const import (
@@ -16,7 +17,7 @@ from custom_components.fsm.const import (
     SERVICE_TRIGGER,
 )
 from custom_components.fsm.exceptions import FSMRuntimeError
-from custom_components.fsm.services import async_register_services
+from custom_components.fsm.services import _resolve_runtime, async_register_services
 
 
 def _make_runtime(
@@ -155,6 +156,14 @@ async def test_trigger_requires_a_target(hass) -> None:
             {"trigger_id": "go"},
             blocking=True,
         )
+
+
+async def test_resolve_runtime_without_target_raises(hass) -> None:
+    """The resolver itself rejects a call without a target."""
+    hass.data[DOMAIN] = {DATA_RUNTIMES: {}}
+
+    with pytest.raises(ServiceValidationError, match="Either fsm_id or entity_id"):
+        _resolve_runtime(hass, ServiceCall(hass, DOMAIN, SERVICE_TRIGGER, {}))
 
 
 async def test_set_state_forces_state(hass) -> None:
