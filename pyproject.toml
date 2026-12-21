@@ -11,14 +11,19 @@ dependencies = []
 #            /tmp/ha-fsm-smoke/bin/pytest --noconftest -m "not stress" tests/test_yaml_schema.py
 
 [dependency-groups]
-# Each track's PHACC release is pinned here only.
+# Each track's PHACC release is pinned here only. PHACC pins Home Assistant
+# but not its transitive deps, so habluetooth is pinned to each track's HA
+# constraint (package_constraints.txt): PHACC's session fixture patches
+# habluetooth.util.recover_adapter, which habluetooth 10 removed.
 test = [
     "pytest-homeassistant-custom-component>=0.13.375",
+    "habluetooth==7.1.2",
 ]
 # First PHACC release after the declared HA minimum (it pins HA 2026.3.1;
 # no PHACC release pins 2026.3.0).
 test-floor = [
     "pytest-homeassistant-custom-component==0.13.317",
+    "habluetooth==5.8.0",
 ]
 lint = [
     "ruff==0.17.7",
